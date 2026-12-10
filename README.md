@@ -1,0 +1,77 @@
+# Purchase Tracker (CS348 Semester Project)
+
+Personal spending tracker. Stack: Python FastAPI, PostgreSQL (psycopg 3), React + TypeScript (Vite).
+
+## Run it
+
+```bash
+# 1. Database
+brew services start postgresql@17
+createdb purchase_tracker
+psql -d purchase_tracker -f backend/schema.sql -f backend/seed.sql
+
+# 2. Backend (port 8001; 8000 was taken on the dev machine)
+cd backend
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn main:app --port 8001
+
+# 3. Frontend (http://localhost:5173)
+cd frontend && npm install && npm run dev
+```
+
+Override the DB with `DATABASE_URL` and the API address with `VITE_API_URL`.
+
+## Database design
+
+| Table | Primary key | Foreign keys | Notes |
+|---|---|---|---|
+| categories | id | | name UNIQUE |
+| stores | id | | name UNIQUE, location |
+| tags | id | | name UNIQUE |
+| purchases | id | store_id -> stores, category_id -> categories | amount CHECK >= 0 |
+| purchase_tags | (purchase_id, tag_id) | purchase_id -> purchases (ON DELETE CASCADE), tag_id -> tags (ON DELETE CASCADE) | many-to-many |
+
+## Stage 3
+
+**Code:** https://github.com/jedmacapinlac/Purchase-Tracker-CS348 (runs locally, see "Run it")
+
+Changes since Stage 2: indexes added; the report runs in one REPEATABLE READ snapshot; `purchase_tags.tag_id` now cascades (fixes a delete-tag race); `stores.name` is UNIQUE; a least-privilege DB role (`roles.sql`); FastAPI can also serve the built React app.
+
+### SQL injection protection
+- Every value reaches Postgres as a bound parameter (`%s` / `%(name)s` with psycopg 3), never concatenated into SQL. The report uses a fixed WHERE clause of `(%(x)s IS NULL OR col = %(x)s)` lines.
+- The one place a table/column name varies (Manage page rename/delete) takes it from a fixed `LOOKUPS` map, not from the request, and quotes it with `psycopg.sql.Identifier`.
+- Pydantic types every input before SQL runs (`date`, `Decimal`, `int`, trimmed length-limited names); `?category_id=1 OR 1=1` is rejected with 422.
+- Defense in depth: `roles.sql` creates `app_user` (SELECT/INSERT/UPDATE/DELETE only). Run the app as that role with `DATABASE_URL="dbname=purchase_tracker user=app_user"` and it cannot DROP or ALTER tables.
+
+### Indexes
+| Index | Queries / features that use it |
+|---|---|
+| `purchases_date_idx (purchase_date)` | Report filtered by date range only; Purchases page `ORDER BY purchase_date DESC` |
+| `purchases_category_date_idx (category_id, purchase_date)` | Report filtered by category (+ dates); Manage category counts; category delete check and FK check |
+| `purchases_store_date_idx (store_id, purchase_date)` | Report filtered by store (+ dates); Manage store counts; store delete check and FK check |
+| `purchase_tags_tag_idx (tag_id)` | Delete tag (cascade), Manage tag counts, FK check. Lookups by purchase use the existing PK `(purchase_id, tag_id)` |
+| `UNIQUE(name)` on categories, stores, tags | Dropdown / checkbox queries `ORDER BY name`; duplicate-name protection (plus `lower(name)` unique indexes for case-insensitive duplicates) |
+
+No index on `amount`: it is only filtered together with other conditions and a range on it alone matches most rows. `db.py` sets `plan_cache_mode=force_custom_plan` because psycopg's automatic prepared statements can switch to a generic plan, which cannot use these indexes for the report's `IS NULL OR` filters.
+
+Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo.sql`): the report query takes ~0.8 ms with the indexes (bitmap index scan) vs ~22 ms without (parallel seq scan); deleting a tag takes ~14 ms vs ~29 ms with/without `purchase_tags_tag_idx`. On the 25-row demo data the planner correctly ignores the indexes.
+
+### Transactions and isolation
+- Each `with pool.connection()` block is one transaction: creating or editing a purchase writes the purchase and its tags atomically; deleting a tag is one statement.
+- `GET /report` runs 3 queries under `REPEATABLE READ, READ ONLY` so the summary, category totals and row list come from one snapshot. It never blocks writers and cannot fail with a serialization error.
+- Writes stay at READ COMMITTED: they are protected by foreign keys, unique indexes and row locks, and SERIALIZABLE would only add retry logic.
+- Known limitation: two users editing the same purchase is last-write-wins (a version column would fix it).
+
+## Requirements
+
+- **Requirement 1:** Purchases page. Create, edit and delete a purchase and its tags (`POST/PUT/DELETE /purchases`). Purchase and tag rows are written in one transaction.
+- **Requirement 2:** Report page. Filter by date range, category, store and amount range (`GET /report`). Shows count, total, average, largest, per-category totals and the matching purchases.
+- **Dynamic UI:** category, store and tag controls are loaded from `GET /categories`, `/stores`, `/tags`.
+
+## AI Usage
+
+TODO: fill this in yourself before submitting. It must be accurate and discussed in the demo.
+
+- **Tools used:** Claude Code (Claude Sonnet 5.5).
+- **Tasks assisted:** project planning, schema/seed SQL, FastAPI endpoints, React components.
+- **How I verified or modified the output:** _describe what you actually did, e.g. read every query, compared against the psycopg and FastAPI docs, tested each endpoint, changed X._

@@ -1,0 +1,82 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\newcommand{\SHOW}{\textbf{SHOW:} }
+\newcommand{\SAY}{\textbf{SAY:} }
+
+\title{CS348 Stage 3 -- Purchase Tracker}
+\author{Jed Macapinlac}
+\date{}
+
+\begin{document}
+\maketitle
+
+Target length: about 8 minutes. Record on the \textbf{local app} (\texttt{http://localhost:5173}). Line numbers refer to the final code. Rewrite every SAY in your own words; you must be able to explain each point.
+
+\section*{Before Recording}
+\begin{enumerate}
+  \item Local terminals: \texttt{psql -d purchase\_tracker\_bench} (index demo) and two \texttt{psql -d purchase\_tracker} windows A and B (isolation demo). Start the backend as the limited user, from \texttt{backend/}: \texttt{DATABASE\_URL="dbname=purchase\_tracker user=app\_user" .venv/bin/uvicorn main:app --port 8001}. Start the frontend with \texttt{npm run dev}.
+  \item Browser tabs: \texttt{http://localhost:5173} (app) and \texttt{http://localhost:8001/report} (API, for the injection test).
+  \item VS Code tabs: schema.sql, main.py, db.py, roles.sql, README.md. Big font.
+\end{enumerate}
+
+\subsection*{0. Intro and changes since Stage 2 (45 sec)}
+\SAY ``This is my Stage 3 demo of the Purchase Tracker: FastAPI, PostgreSQL, React. Since Stage 2 I added indexes, ran the report in a single snapshot transaction, made tag deletes cascade, made store names unique, and added a least-privilege database user.''
+
+\subsection*{1. Quick app demo (45 sec)}
+\SHOW Run the report, add a purchase, then run the report again and show it changed.
+
+\subsection*{2. SQL injection (2 min)}
+\SHOW main.py line 34 (\texttt{PurchaseIn}), line 260 (\texttt{create\_purchase}), line 315 (report WHERE).
+
+\SAY ``Every value is a bound parameter: \%s placeholders, or named parameters in the report, sent to Postgres separately from the SQL text. The report's WHERE clause never changes; each filter is `parameter is null OR column matches'. Pydantic types every input before any SQL runs.''
+
+\SHOW main.py line 133 (\texttt{LOOKUPS}), line 141 (\texttt{sql.Identifier}).
+
+\SAY ``Table names can't be parameters. Those come from this fixed map, never from the request, and are quoted with sql.Identifier.''
+
+\SHOW Live: add a purchase with description \texttt{'); DROP TABLE purchases; --}. Then open \texttt{localhost:8001/report?category\_id=1 OR 1=1}.
+
+\SAY ``The description is saved as plain text and the table is still there. The category id isn't an integer, so FastAPI rejects it with a 422 before SQL runs.''
+
+\SHOW roles.sql, then in \texttt{psql -U app\_user -d purchase\_tracker}: \texttt{DROP TABLE purchases;} (error: must be owner of table).
+
+\SAY ``As defense in depth the app connects as app\_user, which can only select, insert, update and delete.''
+
+\subsection*{3. Indexes (2 min 30 sec)}
+\SHOW schema.sql lines 40--57.
+
+\SAY ``Postgres doesn't index foreign keys automatically, so I added four indexes. purchases\_date\_idx serves the report's date range and the Purchases list sort. purchases\_category\_date\_idx and purchases\_store\_date\_idx serve the report filtered by category or store plus a date range, and also the Manage page counts and the delete checks. purchase\_tags\_tag\_idx serves deleting a tag and the tag counts; lookups by purchase use the primary key. Categories, stores and tags have UNIQUE name indexes that serve the dropdown queries. I did not index amount: it's only filtered together with other conditions, so it wouldn't help.''
+
+\SHOW In \texttt{purchase\_tracker\_bench} (500k rows): \texttt{\textbackslash i explain\_demo.sql}. Point at Bitmap Index Scan (about 0.8 ms) versus Parallel Seq Scan (about 22 ms), then the tag delete (about 14 ms versus 29 ms).
+
+\SAY ``Without the indexes the report scans the whole table. The DROP INDEX runs inside a transaction that I roll back, so the indexes come back. On my 25-row demo data Postgres correctly ignores them; this is why I generated 500k rows.''
+
+\SHOW db.py \texttt{plan\_cache\_mode}.
+
+\SAY ``psycopg turns repeated queries into prepared statements, and Postgres can switch to a generic plan that can't use these indexes with the IS NULL filters. This setting makes it plan with the real values.''
+
+\subsection*{4. Transactions and isolation (2 min)}
+\SHOW main.py lines 260--272 (\texttt{create\_purchase}).
+
+\SAY ``Each with pool.connection() block is one transaction, so the purchase and its tag rows commit together or not at all.''
+
+\SHOW main.py line 333 (\texttt{SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY}).
+
+\SAY ``The report runs three queries. Under the default READ COMMITTED, a purchase committed between them could make the summary disagree with the list. REPEATABLE READ gives all three one snapshot, and READ ONLY means it never blocks writers.''
+
+\SHOW Two psql windows. A: \texttt{BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM purchases;} B: insert a purchase. A: count again (unchanged), \texttt{COMMIT}, count again (increased).
+
+\SAY ``Everything else stays at READ COMMITTED. Foreign keys, unique indexes and row locks protect the writes, and SERIALIZABLE would only add retry logic. Known limitation: two people editing the same purchase is last-write-wins; a version column would fix that. I also made tag deletes cascade so a delete can't fail because someone tagged a purchase at the same moment.''
+
+\subsection*{5. AI usage (1 min)}
+\SHOW README AI Usage section.
+
+\SAY (Your own words: tools used, tasks, what you changed, how you checked it against the Postgres, psycopg and FastAPI docs.)
+
+\subsection*{6. Wrap up (20 sec)}
+\SAY ``The code link is in the submission. Known limitations: single user with no login, last-write-wins on edits. Thanks.''
+
+\end{document}

@@ -1,0 +1,187 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\newcommand{\SHOW}{\textbf{SHOW:} }
+\newcommand{\SAY}{\textbf{SAY:} }
+
+\title{CS348 Stage 2 -- Purchase Tracker}
+\author{Jed Macapinlac}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{Database Design}
+
+\begin{tabular}{lll}
+Table & Primary Key & Foreign Keys \\
+\hline
+categories(id, name) & id & -- \\
+stores(id, name, location) & id & -- \\
+tags(id, name) & id & -- \\
+purchases(id, purchase\_date, amount, & id & store\_id $\rightarrow$ stores(id) \\
+\quad description, store\_id, category\_id) & & category\_id $\rightarrow$ categories(id) \\
+purchase\_tags(purchase\_id, tag\_id) & (purchase\_id, tag\_id) & purchase\_id $\rightarrow$ purchases(id) \\
+ & & tag\_id $\rightarrow$ tags(id) \\
+\end{tabular}
+
+\begin{itemize}
+  \item purchases is the main table. purchase\_tags is a junction table for the many-to-many relationship between purchases and tags.
+  \item amount is NUMERIC(10,2) with CHECK (amount $\geq$ 0).
+  \item Names in categories, stores and tags are unique, ignoring case.
+  \item Deleting a purchase deletes its tag links (ON DELETE CASCADE). Deleting a store or category that is still used is blocked by the foreign key.
+\end{itemize}
+
+\section*{Before Recording}
+\begin{enumerate}
+  \item Reset data: \texttt{cd backend; psql -d purchase\_tracker -f schema.sql -f seed.sql}
+  \item Start backend: \texttt{.venv/bin/uvicorn main:app --port 8001}
+  \item Start frontend: \texttt{cd frontend; npm run dev} and open the URL it prints.
+  \item Open a terminal with \texttt{psql -d purchase\_tracker}.
+  \item Open in VS Code: schema.sql and main.py. Make the font big.
+\end{enumerate}
+
+\section*{Demo Script (about 12 minutes)}
+
+%-------------------------------------------------
+\subsection*{1. Intro (30 sec)}
+
+\SHOW The app, on the Purchases tab.
+
+\SAY ``Hi, this is my CS348 Stage 2 demo. My project is a Purchase Tracker for personal spending. The database is PostgreSQL, the backend is Python FastAPI, which runs SQL directly with the psycopg library, and the frontend is React with TypeScript. When I use the page, React calls my API, the API runs a SQL query on Postgres, and sends the result back as JSON. I'll cover the database design, Requirement 1, Requirement 2, and how the UI is built from the database.''
+
+%-------------------------------------------------
+\subsection*{2. Database Design (2 min)}
+
+\SHOW schema.sql. Scroll through all five CREATE TABLE statements.
+
+\SAY ``I have five tables. Categories, stores and tags are lookup tables. Each has an id as its primary key and a name. Purchases is my main table. Its primary key is id, and it stores the date, the amount, and a description. It has two foreign keys: store\_id references stores and category\_id references categories, so every purchase belongs to one store and one category. A purchase can have many tags and a tag can be on many purchases, so that's many-to-many. I handle it with the purchase\_tags junction table. Its primary key is the pair purchase\_id and tag\_id, and both are foreign keys.''
+
+\SHOW schema.sql line 28 (CHECK), line 35 (ON DELETE CASCADE), lines 15--16 (unique indexes).
+
+\SAY ``Some design choices. Amount is NUMERIC(10,2) instead of a float so money is exact, and the CHECK constraint blocks negative amounts. purchase\_tags has ON DELETE CASCADE, so deleting a purchase also deletes its tag links. Stores and categories don't cascade on purpose. If purchases still use a store, the foreign key blocks deleting it, so purchases are never lost by accident. The unique indexes on lower(name) stop duplicates like `Target' and `target'.''
+
+\SHOW In psql: \texttt{\textbackslash d purchases}
+
+\SAY ``Here it is in the live database: the primary key, the check constraint, and both foreign keys.''
+
+%-------------------------------------------------
+\subsection*{3. Requirement 1: Insert, Update, Delete (4 min)}
+
+\textbf{Insert}
+
+\SHOW Purchases tab. Enter: 2026-11-09, 24.50, ``Pizza night'', Chipotle, Dining, tags treat and recurring. Click Add purchase.
+
+\SAY ``Requirement 1 is adding, editing and deleting a purchase. I'll add a \$24.50 dinner at Chipotle under Dining, with the tags treat and recurring. It now shows at the top of the list.''
+
+\SHOW In psql:
+\begin{verbatim}
+SELECT * FROM purchases ORDER BY id DESC LIMIT 1;
+SELECT * FROM purchase_tags WHERE purchase_id = 26;
+\end{verbatim}
+
+\SAY ``In the database there's the new row in purchases, and two rows in purchase\_tags, one per tag. So one save writes to the main table and the supporting table.''
+
+\SHOW main.py line 32 (\texttt{PurchaseIn}).
+
+\SAY ``When I click Add, the React form sends the purchase as JSON to my API's POST /purchases endpoint. FastAPI checks it against this PurchaseIn model first, so the date must be a real date and the amount must be zero or more before any SQL runs.''
+
+\SHOW main.py line 257 (\texttt{create\_purchase}) and line 246 (\texttt{\_write\_tags}).
+
+\SAY ``This is create\_purchase. It runs INSERT INTO purchases. The values are not put into the SQL string. They're \%s placeholders, and the values are passed separately as parameters. RETURNING id gives me the new purchase's id, and then \_write\_tags inserts one purchase\_tags row per tag. All of this is inside one `with pool.connection()' block, which is one transaction. If anything fails, everything rolls back, so a purchase is never saved without its tags. If the store or category doesn't exist, Postgres raises a foreign key error and I return a 400.''
+
+\textbf{Update}
+
+\SHOW Click Edit on the new purchase. Change amount to 31.75, untick recurring, tick essential. Click Save changes. Rerun both psql queries.
+
+\SAY ``Now I'll edit it. I'll change the amount to \$31.75 and swap recurring for essential. The list updates, and in the database the amount is now 31.75 and the tags are treat and essential.''
+
+\SHOW main.py line 273 (\texttt{update\_purchase}).
+
+\SAY ``Edit calls update\_purchase. It runs UPDATE purchases SET the fields WHERE id equals the parameter. If no row matched, it returns 404. Then \_write\_tags deletes the old tag rows and inserts the new ones, all in the same transaction.''
+
+\textbf{Delete}
+
+\SHOW Click Delete and confirm. In psql:
+\begin{verbatim}
+SELECT count(*) FROM purchases WHERE id = 26;
+SELECT count(*) FROM purchase_tags WHERE purchase_id = 26;
+\end{verbatim}
+
+\SAY ``Now delete. Both counts are zero. The purchase and its tag rows are gone.''
+
+\SHOW main.py line 291 (\texttt{delete\_purchase}).
+
+\SAY ``delete\_purchase is one DELETE FROM purchases WHERE id equals the parameter. I don't delete the tag rows in Python. The ON DELETE CASCADE in my schema removes them.''
+
+%-------------------------------------------------
+\subsection*{4. Requirement 2: Filtered Report (4 min)}
+
+\textbf{Before}
+
+\SHOW Report tab. From 2026-10-01, To 2026-10-31, Category Groceries, Store All. Click Run report.
+
+\SAY ``Requirement 2 is the report. I can filter by a date range, a category, a store, and a min and max amount. I'll pick October 1st to October 31st and Groceries. There are 4 purchases, \$236.40 total, an average of \$59.10, and the largest is \$72.15. Below that is the total per category and the list of matching purchases.''
+
+\SHOW Add Min 50 and Max 80. Run report. (3 purchases, \$188.10.) Then clear Min and Max and run again.
+
+\SAY ``I can also filter by an amount range. Between \$50 and \$80 there are 3 purchases totaling \$188.10.''
+
+\textbf{Change the data}
+
+\SHOW Purchases tab. Add 2026-10-30, 100.00, ``Big grocery run'', Trader Joe's, Groceries. Click Add purchase.
+
+\SAY ``Now I'll change the data. I'm adding a \$100 grocery purchase on October 30th.''
+
+\textbf{After}
+
+\SHOW Report tab. Same filters: 2026-10-01 to 2026-10-31, Groceries. Run report.
+
+\SAY ``Same filters as before. Now it's 5 purchases, \$336.40 total, the average went up to \$67.28, and the largest is \$100. The report is calculated from the database every time, so it shows the change right away.''
+
+\textbf{Code}
+
+\SHOW main.py line 301 (\texttt{report}) and the WHERE clause at line 311.
+
+\SAY ``When I click Run report, the page sends the filters I filled in to my GET /report endpoint. Each filter is an optional parameter. Instead of building SQL by gluing strings together, the WHERE clause is always the same. Each line says: this parameter is null, OR the column matches it. If a filter is empty, the parameter is null, that line is true, and the filter is ignored. The casts like ::date tell Postgres the type when the value is null. Every value is passed as a parameter, never put into the SQL text.''
+
+\SHOW main.py lines 327--340 (the three queries).
+
+\SAY ``The same WHERE clause and parameters are used in three queries. The first gets the matching purchases. The second gets COUNT, SUM, AVG and MAX for the summary. The third groups by category for the breakdown. COALESCE makes the totals show zero instead of null when nothing matches.''
+
+%-------------------------------------------------
+\subsection*{5. UI Built From the Database (1.5 min)}
+
+\SHOW main.py line 44 (\texttt{list\_categories}) and line 50 (\texttt{list\_stores}).
+
+\SAY ``None of the dropdown options are hardcoded. These endpoints run SELECT id, name FROM categories ORDER BY name, and SELECT id, name, location FROM stores ORDER BY name. When a page loads, the frontend calls these endpoints and builds one dropdown option for each row returned. The tag checkboxes work the same way, using SELECT id, name FROM tags.''
+
+\SHOW In psql:
+\begin{verbatim}
+INSERT INTO stores (name, location) VALUES ('Walmart', 'Sagamore Pkwy');
+\end{verbatim}
+Refresh the browser. Report tab, open the Store dropdown.
+
+\SAY ``To prove it, I added a store directly in SQL, not through the app. After a refresh, Walmart is in the dropdown, with no code change.''
+
+\SHOW Manage tab. Add category ``Health''. Go to Purchases tab and open the Category dropdown.
+
+\SAY ``Users can also add these in the app. I'll add a category called Health on the Manage tab, and it's now in the category dropdown on the purchase form.''
+
+%-------------------------------------------------
+\subsection*{6. Wrap Up (30 sec)}
+
+\SAY ``On the Manage tab you can also rename and delete stores, categories and tags, and deleting a store or category that purchases still use is blocked. Every query uses parameters, which I'll cover more in Stage 3 along with indexes and transactions. Known limitations: it's single-user with no login, a store's location can't be edited in the app, and the report doesn't refresh on its own, you click Run again. That's my Stage 2 demo. Thanks.''
+
+\section*{AI Usage}
+(Fill in honestly.)
+\begin{itemize}
+  \item Tools: Claude Code in VS Code.
+  \item Tasks: planning, schema and seed data, FastAPI endpoints and SQL, React components and styling, this script.
+  \item What I decided or changed: [fill in]
+  \item How I verified it: [fill in]
+\end{itemize}
+
+\end{document}
