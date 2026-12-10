@@ -88,6 +88,6 @@ Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo
 **How I verified the output:**
 - I used the app in the browser and ran SQL against the database in `psql`.
 - I had Claude Code test adding, editing and deleting purchases, the report, deleting a tag in use, and an injection attempt.
-- TODO (Jed): which official docs you checked, and what you confirmed
+- I checked my isolation answers against the PostgreSQL 17 docs. The Transaction Isolation page confirmed that READ COMMITTED takes a new snapshot for each statement, that REPEATABLE READ keeps one snapshot from its first statement, that a second UPDATE of the same row waits and then rechecks its WHERE clause, and that a REPEATABLE READ update that hits a conflict must be retried from the start. The MVCC introduction confirmed that reads and writes don't block each other, which matched my test.
 - I ran the isolation test myself in two psql windows. I predicted the counts first, then confirmed that a REPEATABLE READ transaction kept its snapshot while another session inserted a purchase, and that the insert didn't have to wait.
 - I answered quiz questions from Claude Code on the indexes and isolation levels to check my understanding before choosing them.
