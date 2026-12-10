@@ -46,11 +46,11 @@ Changes since Stage 2: indexes added; the report runs in one REPEATABLE READ sna
 ### Indexes
 | Index | Queries / features that use it |
 |---|---|
-| `purchases_date_idx (purchase_date)` | Report filtered by date range only; Purchases page `ORDER BY purchase_date DESC` |
-| `purchases_category_date_idx (category_id, purchase_date)` | Report filtered by category (+ dates); Manage category counts; category delete check and FK check |
-| `purchases_store_date_idx (store_id, purchase_date)` | Report filtered by store (+ dates); Manage store counts; store delete check and FK check |
-| `purchase_tags_tag_idx (tag_id)` | Delete tag (cascade), Manage tag counts, FK check. Lookups by purchase use the existing PK `(purchase_id, tag_id)` |
-| `UNIQUE(name)` on categories, stores, tags | Dropdown / checkbox queries `ORDER BY name`; duplicate-name protection (plus `lower(name)` unique indexes for case-insensitive duplicates) |
+| `purchases_date_idx (purchase_date)` | Report filtered by date range only. The two indexes below can't serve it because the date is their second column |
+| `purchases_category_date_idx (category_id, purchase_date)` | Report filtered by category (+ dates): jumps to the category, then reads only the dates needed. Also the category delete check and FK check |
+| `purchases_store_date_idx (store_id, purchase_date)` | Report filtered by store (+ dates), the same way. Also the store delete check and FK check |
+| `purchase_tags_tag_idx (tag_id)` | Delete tag: finds the links to cascade. The PK `(purchase_id, tag_id)` can't do this because it starts with `purchase_id` |
+| `UNIQUE(name)` on categories, stores, tags | Dropdown / checkbox queries `ORDER BY name`, so they need no new index (on tables this small, Postgres may just scan and sort). The separate `lower(name)` unique indexes block duplicates like "Target" and "target" |
 
 No index on `amount`: it is only filtered together with other conditions and a range on it alone matches most rows. `db.py` sets `plan_cache_mode=force_custom_plan` because psycopg's automatic prepared statements can switch to a generic plan, which cannot use these indexes for the report's `IS NULL OR` filters.
 
@@ -70,8 +70,23 @@ Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo
 
 ## AI Usage
 
-TODO: fill this in yourself before submitting. It must be accurate and discussed in the demo.
+**Tools used:** Claude Code in VS Code, with the Claude Sonnet 5.5 and Claude Opus 5.5 models.
 
-- **Tools used:** Claude Code (Claude Sonnet 5.5).
-- **Tasks assisted:** project planning, schema/seed SQL, FastAPI endpoints, React components.
-- **How I verified or modified the output:** _describe what you actually did, e.g. read every query, compared against the psycopg and FastAPI docs, tested each endpoint, changed X._
+**What AI assisted with:** Claude Code wrote most of the code, based on my instructions.
+- **Database:** I chose to track personal spending, with purchases as the main table and tags as the supporting table. Claude Code wrote the schema, sample data, indexes and `app_user` role, and tested the indexes.
+- **Transactions:** I worked with Claude Code on these. I chose to change the code rather than only discuss concurrency, and Claude Code proposed the isolation levels.
+- **Backend:** the FastAPI endpoints and SQL queries, including the query parameters
+- **Frontend:** the React pages and styling
+- **Other:** planning, debugging, automated tests, the GitHub upload, and drafts of this README and my demo script
+
+**What I decided or changed:**
+- I chose the purchase tracker idea and the stack (FastAPI, PostgreSQL, React and TypeScript).
+- I asked for stores and categories to be addable from the app, and for custom dropdowns.
+- I chose the visual design and had layout problems fixed, such as misaligned table columns and cut-off names on the Manage page.
+- I decided to run the app locally instead of deploying it to AWS.
+
+**How I verified the output:**
+- I used the app in the browser and ran SQL against the database in `psql`.
+- I had Claude Code test adding, editing and deleting purchases, the report, deleting a tag in use, and an injection attempt.
+- TODO (Jed): which official docs you checked, and what you confirmed
+- TODO (Jed): which code you reviewed, what you tested yourself, and anything you changed by hand

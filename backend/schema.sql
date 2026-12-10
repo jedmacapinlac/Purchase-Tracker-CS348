@@ -41,17 +41,17 @@ CREATE TABLE purchase_tags (
 -- Postgres does not index foreign-key columns automatically, and the report filters on them.
 -- Each index below names the query / feature it exists for. See README "Indexes".
 
--- GET /report with only a date range; also the Purchases page ORDER BY purchase_date DESC.
+-- GET /report with only a date range (date is the second column in the composite indexes below).
 CREATE INDEX purchases_date_idx ON purchases (purchase_date);
 
--- GET /report filtered by category (+ date range); Manage page category counts;
--- _delete_unused('categories'); FK check when a category is deleted.
+-- GET /report filtered by category (+ date range);
+-- _delete_unused('categories') and the FK check when a category is deleted.
 CREATE INDEX purchases_category_date_idx ON purchases (category_id, purchase_date);
 
--- GET /report filtered by store (+ date range); Manage page store counts;
--- _delete_unused('stores'); FK check when a store is deleted.
+-- GET /report filtered by store (+ date range);
+-- _delete_unused('stores') and the FK check when a store is deleted.
 CREATE INDEX purchases_store_date_idx ON purchases (store_id, purchase_date);
 
--- DELETE /tags/{id} (cascade to links), Manage page tag counts, FK check on tags.
--- Lookups by purchase_id are already covered by the (purchase_id, tag_id) primary key.
+-- DELETE /tags/{id}: finds the tag's links to cascade. The (purchase_id, tag_id) primary key
+-- can't do this because it starts with purchase_id; it covers lookups by purchase.
 CREATE INDEX purchase_tags_tag_idx ON purchase_tags (tag_id);
