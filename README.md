@@ -89,4 +89,5 @@ Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo
 - I used the app in the browser and ran SQL against the database in `psql`.
 - I had Claude Code test adding, editing and deleting purchases, the report, deleting a tag in use, and an injection attempt.
 - TODO (Jed): which official docs you checked, and what you confirmed
-- TODO (Jed): which code you reviewed, what you tested yourself, and anything you changed by hand
+- I ran the isolation test myself in two psql windows. I predicted the counts first, then confirmed that a REPEATABLE READ transaction kept its snapshot while another session inserted a purchase, and that the insert didn't have to wait.
+- I answered quiz questions from Claude Code on the indexes and isolation levels to check my understanding before choosing them.
