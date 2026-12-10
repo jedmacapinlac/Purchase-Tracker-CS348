@@ -54,7 +54,7 @@ Changes since Stage 2: indexes added; the report runs in one REPEATABLE READ sna
 
 No index on `amount`: it is only filtered together with other conditions and a range on it alone matches most rows. `db.py` sets `plan_cache_mode=force_custom_plan` because psycopg's automatic prepared statements can switch to a generic plan, which cannot use these indexes for the report's `IS NULL OR` filters.
 
-Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo.sql`): the report query takes ~0.8 ms with the indexes (bitmap index scan) vs ~22 ms without (parallel seq scan); deleting a tag takes ~14 ms vs ~29 ms with/without `purchase_tags_tag_idx`. On the 25-row demo data the planner correctly ignores the indexes.
+Measured on 500k generated rows (`backend/bench_seed.sql`, `backend/explain_demo.sql`): the report query takes about 0.5–1.5 ms with the indexes (bitmap index scan) vs about 10–25 ms without (seq scan); deleting a tag used on 100 purchases takes ~0.1 ms vs ~10 ms with/without `purchase_tags_tag_idx`. For a tag on ~11% of all links the index barely helps, since most of the time goes to deleting the rows. On the 25-row demo data the planner correctly ignores the indexes.
 
 ### Transactions and isolation
 - Each `with pool.connection()` block is one transaction: creating or editing a purchase writes the purchase and its tags atomically; deleting a tag is one statement.

@@ -13,70 +13,161 @@
 \begin{document}
 \maketitle
 
-Target length: about 8 minutes. Record on the \textbf{local app} (\texttt{http://localhost:5173}). Line numbers refer to the final code. Rewrite every SAY in your own words; you must be able to explain each point.
+About 8 minutes; the limit is 10. SHOW is what's on screen, SAY is what you say. The report numbers assume your current data (Groceries in October = 5 purchases, \$386.40). Benchmark times change a little every run, so read your own numbers off the screen.
 
 \section*{Before Recording}
 \begin{enumerate}
-  \item Local terminals: \texttt{psql -d purchase\_tracker\_bench} (index demo) and two \texttt{psql -d purchase\_tracker} windows A and B (isolation demo). Start the backend as the limited user, from \texttt{backend/}: \texttt{DATABASE\_URL="dbname=purchase\_tracker user=app\_user" .venv/bin/uvicorn main:app --port 8001}. Start the frontend with \texttt{npm run dev}.
-  \item Browser tabs: \texttt{http://localhost:5173} (app) and \texttt{http://localhost:8001/report} (API, for the injection test).
-  \item VS Code tabs: schema.sql, main.py, db.py, roles.sql, README.md. Big font.
+  \item \textbf{Close every old psql window.} One still has an open transaction from your test.
+  \item \textbf{Backend as the limited user}, from \texttt{backend/}: \\
+        {\footnotesize\texttt{DATABASE\_URL="dbname=purchase\_tracker user=app\_user" .venv/bin/uvicorn main:app --port 8001}} \\
+        \textbf{Frontend}, from \texttt{frontend/}: \texttt{npm run dev}
+  \item \textbf{Four terminal windows}, labeled in your head:
+    \begin{itemize}
+      \item \textbf{Bench}: \texttt{cd backend \&\& psql -d purchase\_tracker\_bench}
+      \item \textbf{A} and \textbf{B}: \texttt{psql -d purchase\_tracker}
+      \item \textbf{App user}: \texttt{psql -U app\_user -d purchase\_tracker}
+    \end{itemize}
+  \item \textbf{Browser}: the app at \texttt{http://localhost:5173}, plus a tab to paste the injection URL into.
+  \item \textbf{VS Code}: main.py, schema.sql, roles.sql, db.py, README.md open. Press Cmd+= a few times; enlarge terminal text too.
+  \item Keep the \textbf{Commands to paste} page (last page) open to copy from.
+  \item Cmd+Shift+5, Record Entire Screen, Options, pick your microphone.
 \end{enumerate}
 
-\subsection*{0. Intro and changes since Stage 2 (45 sec)}
-\SAY ``This is my Stage 3 demo of the Purchase Tracker: FastAPI, PostgreSQL, React. Since Stage 2 I added indexes, ran the report in a single snapshot transaction, made tag deletes cascade, made store names unique, and added a least-privilege database user.''
+\newpage
+\subsection*{0. Intro (30 sec)}
+\SHOW The app, Purchases tab.
+
+\SAY ``Hi, I'm Jed, and this is my Stage 3 demo of my Purchase Tracker. It's FastAPI and Python on the backend, PostgreSQL for the database, and React for the frontend. Since Stage 2, I added four indexes, I made the report run in a single snapshot so its numbers always match, I made tag deletes cascade to fix a race condition, I made store names unique, and the app now logs in to the database as a limited user. I'll walk through each of those.''
 
 \subsection*{1. Quick app demo (45 sec)}
-\SHOW Run the report, add a purchase, then run the report again and show it changed.
+\SHOW Report tab. Start Oct 1, 2026, end Oct 31, 2026, category Groceries. Run it.
 
-\subsection*{2. SQL injection (2 min)}
-\SHOW main.py line 34 (\texttt{PurchaseIn}), line 260 (\texttt{create\_purchase}), line 315 (report WHERE).
+\SAY ``Quick reminder of what the app does. Here's the report for groceries in October: five purchases, \$386.40.''
 
-\SAY ``Every value is a bound parameter: \%s placeholders, or named parameters in the report, sent to Postgres separately from the SQL text. The report's WHERE clause never changes; each filter is `parameter is null OR column matches'. Pydantic types every input before any SQL runs.''
+\SHOW Purchases tab. Add: Oct 20, 2026, \$25, Trader Joe's, Groceries, description ``Snacks''. Save. Back to Report, run it again.
 
-\SHOW main.py line 133 (\texttt{LOOKUPS}), line 141 (\texttt{sql.Identifier}).
+\SAY ``I'll add a twenty-five dollar grocery run, and when I rerun the report, it's six purchases and \$411.40. Everything comes straight from the database.''
 
-\SAY ``Table names can't be parameters. Those come from this fixed map, never from the request, and are quoted with sql.Identifier.''
-
-\SHOW Live: add a purchase with description \texttt{'); DROP TABLE purchases; --}. Then open \texttt{localhost:8001/report?category\_id=1 OR 1=1}.
-
-\SAY ``The description is saved as plain text and the table is still there. The category id isn't an integer, so FastAPI rejects it with a 422 before SQL runs.''
-
-\SHOW roles.sql, then in \texttt{psql -U app\_user -d purchase\_tracker}: \texttt{DROP TABLE purchases;} (error: must be owner of table).
-
-\SAY ``As defense in depth the app connects as app\_user, which can only select, insert, update and delete.''
-
-\subsection*{3. Indexes (2 min 30 sec)}
-\SHOW schema.sql lines 40--57.
-
-\SAY ``I have four indexes. The first is category\_id, then purchase\_date, for the report filtered by category and dates. Equal category ids are next to each other in the index, sorted by date, so Postgres jumps to the category and reads only the dates it needs. The store\_id, purchase\_date index works the same way for stores. It also helps when deleting a store, because store\_id comes first, so the foreign key check quickly finds any purchases still using it. I need purchase\_date by itself because an index is searched from its first column, and the date is second in the other two, so they can't serve a report with only dates. Last is tag\_id, for deleting a tag. The primary key starts with purchase\_id, so finding every row for one tag would mean scanning the whole table. The dropdowns don't need a new index because name is UNIQUE, so Postgres already built one. I did not index amount, because most purchases match an amount filter and every extra index slows down writes.''
-
-\SHOW In \texttt{purchase\_tracker\_bench} (500k rows): \texttt{\textbackslash i explain\_demo.sql}. Point at Bitmap Index Scan (about 0.8 ms) versus Parallel Seq Scan (about 22 ms), then the tag delete (about 14 ms versus 29 ms).
-
-\SAY ``Without the indexes the report scans the whole table. The DROP INDEX runs inside a transaction that I roll back, so the indexes come back. On my 25-row demo data Postgres correctly ignores them; this is why I generated 500k rows.''
-
-\SHOW db.py \texttt{plan\_cache\_mode}.
-
-\SAY ``psycopg turns repeated queries into prepared statements, and Postgres can switch to a generic plan that can't use these indexes with the IS NULL filters. This setting makes it plan with the real values.''
-
-\subsection*{4. Transactions and isolation (2 min)}
+\subsection*{2. SQL injection (1 min 30 sec)}
 \SHOW main.py lines 260--272 (\texttt{create\_purchase}).
 
-\SAY ``Each with pool.connection() block is one transaction, so the purchase and its tag rows commit together or not at all.''
+\SAY ``First, SQL injection. I never build SQL by pasting user input into a string. Every value is a percent-s placeholder, and psycopg sends the values to Postgres separately from the SQL. So anything a user types is treated as data, never as part of the query.''
 
-\SHOW main.py line 333 (\texttt{SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY}).
+\SHOW main.py line 314 (the report's \texttt{where}).
 
-\SAY ``The report runs three queries. Under the default READ COMMITTED, a purchase committed between them could make the summary disagree with the list. REPEATABLE READ gives all three one snapshot, and READ ONLY means it never blocks writers.''
+\SAY ``The report has six optional filters, but the SQL text never changes. Each filter says `this value is empty, or the column matches it', so a blank filter just turns itself off.''
 
-\SHOW Two psql windows. A: \texttt{BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM purchases;} B: insert a purchase. A: count again (unchanged), \texttt{COMMIT}, count again (increased).
+\SHOW main.py line 34 (\texttt{PurchaseIn}), then line 133 (\texttt{LOOKUPS}).
 
-\SAY ``Everything else stays at READ COMMITTED. Foreign keys, unique indexes and row locks protect the writes, and SERIALIZABLE would only add retry logic. Known limitation: two people editing the same purchase is last-write-wins; a version column would fix that. I also made tag deletes cascade so a delete can't fail because someone tagged a purchase at the same moment.''
+\SAY ``Before any SQL runs, FastAPI checks every input against these types, so IDs have to be integers and dates have to be dates. The one place a table name changes is the Manage page. Table names can't be placeholders, so they come from this fixed list in my code, never from the request.''
+
+\SHOW Add a purchase: Oct 22, 2026, \$1, Target, Shopping, description \texttt{'); DROP TABLE purchases; --}. Save, show it in the list.
+
+\SAY ``Let me try an attack. This description tries to end the query and drop my purchases table. It's just saved as text, and the table's still here.''
+
+\SHOW Paste the injection URL (last page).
+
+\SAY ``If I put SQL in the report's URL, FastAPI rejects it with a 422, because that isn't an integer. It never reaches the database.''
+
+\SHOW roles.sql, then the App user window: \texttt{DROP TABLE purchases;}
+
+\SAY ``And as a backup, the app logs in as app user, which can only select, insert, update and delete. If I try to drop the table as that user, Postgres refuses. So even if an attack got through, it couldn't destroy anything.''
+
+\subsection*{3. Indexes (2 min)}
+\SHOW schema.sql lines 40--57.
+
+\SAY ``Next, indexes. Postgres doesn't index foreign keys on its own, so I added four.
+
+The first is category, then date, for the report filtered by category and dates. All the entries for one category sit together in the index, sorted by date, so Postgres jumps straight to groceries in October and reads only those. The column I check for an exact match goes first, and the range goes second.
+
+Store, then date, does the same for the report by store. It also helps deleting a store, because Postgres has to check no purchase still uses it, and this finds them right away.
+
+Date on its own is for a report with only dates. An index is searched from its first column, and in the other two the date comes second, so they can't help.
+
+The last one is tag ID, for deleting a tag. The primary key starts with purchase ID, so without this, finding every link for one tag means scanning the whole table.
+
+The dropdowns are already covered, because names are unique, so Postgres already built an index on them. And I didn't index amount. An amount filter matches most purchases, so it wouldn't narrow anything down, and every index slows down every insert.''
+
+\SHOW Bench window: \texttt{\textbackslash i explain\_demo.sql}. Point at the two Execution Times in parts 1 and 2, then the Trigger lines in part 3.
+
+\SAY ``My real data is too small for indexes to matter, so I made a test database with five hundred thousand purchases. This runs the report query with my indexes, then drops them in a transaction that I roll back, so nothing's lost. With the index, it's a bitmap index scan in [about one] millisecond. Without it, Postgres scans the whole table, [about fifteen] milliseconds. And deleting a tag used on a hundred purchases: [about a tenth of a] millisecond with the tag index, [about eight] without.''
+
+\subsection*{4. Transactions and isolation (2 min 15 sec)}
+\SHOW main.py lines 260--272 again.
+
+\SAY ``Now transactions. Each `with pool connection' block is one transaction. So when I save a purchase with tags, it's all or nothing. If one of those tags was just deleted, the whole save rolls back, purchase included. That way an error really means nothing happened, and the user can retry without making a duplicate.''
+
+\SHOW main.py line 333.
+
+\SAY ``The report runs three queries: the list, the summary, and the category totals. At Postgres's default level, read committed, each query gets its own snapshot. If someone adds a purchase in between, the list could say six while the summary says seven. So the report uses repeatable read, which takes one snapshot at the first query and uses it for all three.''
+
+\SHOW Window A: the BEGIN and SELECT lines (shows 6).
+
+\SAY ``Here's that live. Window A starts a repeatable read transaction and counts October groceries. Six.''
+
+\SHOW Window B: the INSERT line.
+
+\SAY ``In window B, I add a fifty dollar purchase. Notice it didn't have to wait. Postgres keeps old versions of rows, so reading and writing don't block each other.''
+
+\SHOW Window A: the SELECT again (still 6), then COMMIT and the SELECT (now 7). Window B: the DELETE line.
+
+\SAY ``Back in A, still six, because it's still using its snapshot. After I commit, I get a fresh one, and there's seven. I'll clean that up.
+
+Adding, editing and deleting all stay at read committed, because the constraints do the work there, not the isolation level. If two people add a store called Target at once, the unique index makes the second one fail, and the app says it already exists. If someone deletes a store while someone else adds a purchase to it, the foreign key makes one wait and then fail, so a purchase never points at a missing store. A higher level would just add errors where the whole transaction has to be retried.
+
+One known limitation: if two people edit the same purchase, the second save overwrites the first. That's a lost update. The fix would be a version number on each purchase that the update checks.''
 
 \subsection*{5. AI usage (1 min)}
-\SHOW README AI Usage section.
+\SHOW README, AI Usage section.
 
-\SAY (Your own words: tools used, tasks, what you changed, how you checked it against the Postgres, psycopg and FastAPI docs.)
+\SAY ``Last, how I used AI. I used Claude Code in VS Code, with the Claude Sonnet and Opus models. It wrote most of the code from my instructions: the schema, the sample data, the backend and frontend, and it helped write this script. I picked what the app tracks, the main tables, features like adding stores from the dropdown, and the design.
 
-\subsection*{6. Wrap up (20 sec)}
-\SAY ``The code link is in the submission. Known limitations: single user with no login, last-write-wins on edits. Thanks.''
+To check its work, I didn't just trust it. I had it quiz me on my indexes and isolation levels, and I ran the isolation test you just saw myself, predicting the results first. Then I checked against the official Postgres docs. The transaction isolation page confirmed how the snapshots work, and the multicolumn indexes page confirmed why the exact-match column goes first.''
+
+\subsection*{6. Wrap up (15 sec)}
+\SAY ``That's my project. The code's on GitHub, and the link's in my submission. Known limitations: there's no login, so it's built for one user, and edits are last write wins. Thanks for watching.''
+
+\newpage
+\section*{Commands to paste}
+
+\textbf{Injection URL} (browser):
+\begin{verbatim}
+http://localhost:8001/report?category_id=1%20OR%201=1
+\end{verbatim}
+
+\textbf{App user window:}
+\begin{verbatim}
+DROP TABLE purchases;
+\end{verbatim}
+
+\textbf{Bench window} (started from the backend folder):
+\begin{verbatim}
+\i explain_demo.sql
+\end{verbatim}
+
+\textbf{Window A}, step 1:
+\begin{verbatim}
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT count(*), sum(amount) FROM purchases
+WHERE category_id = 1 AND purchase_date BETWEEN '2026-10-01' AND '2026-10-31';
+\end{verbatim}
+
+\textbf{Window B}, step 2:
+\begin{verbatim}
+INSERT INTO purchases (purchase_date, amount, description, store_id, category_id)
+VALUES ('2026-10-20', 50, 'isolation test', 1, 1);
+\end{verbatim}
+
+\textbf{Window A}, step 3: the same SELECT again. Step 4:
+\begin{verbatim}
+COMMIT;
+SELECT count(*), sum(amount) FROM purchases
+WHERE category_id = 1 AND purchase_date BETWEEN '2026-10-01' AND '2026-10-31';
+\end{verbatim}
+
+\textbf{Window B}, clean up:
+\begin{verbatim}
+DELETE FROM purchases WHERE description = 'isolation test';
+\end{verbatim}
 
 \end{document}
