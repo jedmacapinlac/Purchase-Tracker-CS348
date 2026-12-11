@@ -23,4 +23,8 @@ INSERT INTO purchase_tags (purchase_id, tag_id)
 SELECT p.id, 1 + (random() * 9)::int FROM purchases p WHERE random() < 0.6
 ON CONFLICT DO NOTHING;
 
+-- A real app adds purchases over time, so they end up stored roughly in date order.
+-- The random dates above don't, so sort the table by date to match.
+CLUSTER purchases USING purchases_date_idx;
+
 ANALYZE;
